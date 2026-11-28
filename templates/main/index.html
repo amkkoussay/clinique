@@ -258,14 +258,14 @@
 <section class="cta">
     <div class="container">
         <div class="cta-content">
-            <h2>Ready to Transform Your Practice?</h2>
+            <h2>Try the Demo</h2>
             <p>Try the demo locally with synthetic data</p>
             <div class="cta-buttons">
                 <a href="{{ url_for('auth.register') }}" class="btn btn-white btn-lg">
-                    Get Started Free
+                    Create an Account
                 </a>
                 <a href="{{ url_for('main.contact') }}" class="btn btn-outline-white btn-lg">
-                    Contact Sales
+                    Contact
                 </a>
             </div>
         </div>
@@ -294,31 +294,18 @@
                 <ul>
                     <li><a href="#features">Features</a></li>
                     <li><a href="#services">Services</a></li>
-                    <li><a href="#">Pricing</a></li>
-                    <li><a href="#">Integrations</a></li>
                 </ul>
             </div>
             <div class="footer-links">
                 <h4>Company</h4>
                 <ul>
                     <li><a href="#about">About Us</a></li>
-                    <li><a href="#">Careers</a></li>
                     <li><a href="{{ url_for('main.contact') }}">Contact</a></li>
-                    <li><a href="#">Blog</a></li>
-                </ul>
-            </div>
-            <div class="footer-links">
-                <h4>Support</h4>
-                <ul>
-                    <li><a href="#">Help Center</a></li>
-                    <li><a href="#">Documentation</a></li>
-                    <li><a href="#">API Reference</a></li>
-                    <li><a href="#">Status</a></li>
                 </ul>
             </div>
         </div>
         <div class="footer-bottom">
-            <p>&copy; {{ now.year if now else '2024' }} {{ config.CLINIC_NAME }}. All rights reserved.</p>
+            <p>&copy; {{ now.year }} {{ config.CLINIC_NAME }}. All rights reserved.</p>
             <div class="footer-legal">
                 <a href="#">Privacy Policy</a>
                 <a href="#">Terms of Service</a>

@@ -187,6 +187,10 @@ def register_template_filters(app):
             return ''
         return value.strftime(format)
     
+    @app.context_processor
+    def inject_now():
+        return {'now': datetime.utcnow()}
+
     @app.template_filter('format_time')
     def format_time(value, format='%I:%M %p'):
         """Format a time object."""

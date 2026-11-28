@@ -79,7 +79,7 @@ class Config:
     N8N_API_KEY = os.environ.get('N8N_API_KEY')
 
     # Clinic configuration
-    CLINIC_NAME = os.environ.get('CLINIC_NAME') or 'MediCare Clinic'
+    CLINIC_NAME = os.environ.get('CLINIC_NAME') or 'Clinique'
     CLINIC_ADDRESS = os.environ.get('CLINIC_ADDRESS') or '123 Healthcare Street, Medical City'
     CLINIC_PHONE = os.environ.get('CLINIC_PHONE') or '+1 (555) 123-4567'
     CLINIC_EMAIL = os.environ.get('CLINIC_EMAIL') or 'info@medicare-clinic.com'

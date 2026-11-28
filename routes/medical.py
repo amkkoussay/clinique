@@ -357,7 +357,7 @@ def prescription_pdf(prescription_id):
     story = []
     
     # Clinic header
-    clinic_name = current_app.config.get('CLINIC_NAME', 'MediCare Clinic')
+    clinic_name = current_app.config.get('CLINIC_NAME', 'Clinique')
     clinic_address = current_app.config.get('CLINIC_ADDRESS', '')
     clinic_phone = current_app.config.get('CLINIC_PHONE', '')
     
