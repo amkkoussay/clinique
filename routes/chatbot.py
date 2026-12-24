@@ -24,6 +24,19 @@ chatbot_bp = Blueprint('chatbot', __name__)
 
 ACTIVE_APPOINTMENT_STATUSES = ['scheduled', 'confirmed', 'in_progress']
 
+# Tools that change clinic data. The model may *propose* these, but they
+# only execute after the logged-in user explicitly confirms the exact
+# action (POST /chatbot/api/confirm). Read-only tools run immediately.
+MUTATING_TOOLS = {'book_appointment', 'cancel_appointment',
+                  'reschedule_appointment', 'add_medical_note'}
+
+
+def params():
+    from project_config import DEFAULTS
+    merged = dict(DEFAULTS)
+    merged.update(current_app.config.get('CLINIQUE_PARAMS') or {})
+    return merged
+
 
 def get_or_create_session():
     # Bind the chat history to the authenticated account. This prevents a
@@ -65,8 +78,26 @@ def ai_config():
     return key, base, model, provider
 
 
+def fake_chat(messages, tools=None):
+    """Deterministic demo provider — clearly labeled, no model called.
+
+    Enabled only with CLINIQUE_CHAT_DEMO=1 so the chat UI and the
+    confirmation flow can be tried/tested without an API key. It never
+    pretends to be a real model answer.
+    """
+    return {'choices': [{'message': {
+        'role': 'assistant',
+        'content': ('[Demo simulation — no AI model was called] '
+                    'Set QWEN_API_KEY (or OPENAI_API_KEY) for real answers. '
+                    'Read-only clinic tools and the confirmation flow '
+                    'still run against real local data.'),
+    }}]}
+
+
 def qwen_chat(messages, tools=None):
     """Call the configured OpenAI-compatible chat endpoint server-side."""
+    if os.environ.get('CLINIQUE_CHAT_DEMO') == '1':
+        return fake_chat(messages, tools=tools)
     api_key, base_url, model, provider = ai_config()
     if not api_key:
         raise RuntimeError('No AI provider key is configured')
@@ -229,8 +260,9 @@ def slot_available(doctor_id, selected_date, start, end, exclude_appointment_id=
     if start >= end:
         return False, 'Invalid time range.'
     # Current clinic default. This can later be moved to a doctor schedule table.
-    if start < time(9, 0) or end > time(17, 0):
-        return False, 'The clinic slot must be between 09:00 and 17:00.'
+    p = params()
+    if start < time(p['clinic_open_hour'], 0) or end > time(p['clinic_close_hour'], 0):
+        return False, f"The clinic slot must be between {p['clinic_open_hour']:02d}:00 and {p['clinic_close_hour']:02d}:00."
     conflict_query = Appointment.query.filter(
         Appointment.doctor_id == doctor_id,
         Appointment.appointment_date == selected_date,
@@ -286,18 +318,18 @@ def execute_tool(name, args):
             if not doctor:
                 return {'ok': False, 'error': 'Doctor not found.'}
             slots = []
-            current = datetime.combine(selected_date, time(9, 0))
-            end_day = datetime.combine(selected_date, time(17, 0))
+            current = datetime.combine(selected_date, time(params()['clinic_open_hour'], 0))
+            end_day = datetime.combine(selected_date, time(params()['clinic_close_hour'], 0))
             while current < end_day:
-                st = current.time(); en = (current + timedelta(minutes=30)).time()
+                st = current.time(); en = (current + timedelta(minutes=params()['slot_minutes'])).time()
                 ok, _ = slot_available(doctor.id, selected_date, st, en)
                 if ok:
                     slots.append(st.strftime('%H:%M'))
-                current += timedelta(minutes=30)
+                current += timedelta(minutes=params()['slot_minutes'])
             return {'ok': True, 'doctor': doctor.get_full_name(), 'date': selected_date.isoformat(), 'slots': slots}
 
         if name == 'book_appointment':
-            selected_date = parse_date(args['date']); start = parse_time(args['start_time']); end = (datetime.combine(selected_date, start) + timedelta(minutes=30)).time()
+            selected_date = parse_date(args['date']); start = parse_time(args['start_time']); end = (datetime.combine(selected_date, start) + timedelta(minutes=params()['slot_minutes'])).time()
             doctor = User.query.filter_by(id=args['doctor_id'], role='doctor', is_active=True).first()
             if not doctor:
                 return {'ok': False, 'error': 'Doctor not found.'}
@@ -337,7 +369,7 @@ def execute_tool(name, args):
             appointment = patient_owns_appointment(patient, int(args['appointment_id']))
             if not appointment or appointment.status not in ACTIVE_APPOINTMENT_STATUSES:
                 return {'ok': False, 'error': 'Active appointment not found.'}
-            selected_date = parse_date(args['date']); start = parse_time(args['start_time']); end = (datetime.combine(selected_date, start) + timedelta(minutes=30)).time()
+            selected_date = parse_date(args['date']); start = parse_time(args['start_time']); end = (datetime.combine(selected_date, start) + timedelta(minutes=params()['slot_minutes'])).time()
             doctor = User.query.filter_by(id=args['doctor_id'], role='doctor', is_active=True).first()
             if not doctor: return {'ok': False, 'error': 'Doctor not found.'}
             ok, error = slot_available(doctor.id, selected_date, start, end, exclude_appointment_id=appointment.id)
@@ -504,15 +536,46 @@ def system_prompt():
     return "You are a clinic assistant. Ask the user to sign in before using private features."
 
 
+def describe_action(name, args):
+    """Human-readable summary of a proposed mutating action."""
+    if name == 'book_appointment':
+        doctor = User.query.filter_by(id=args.get('doctor_id'), role='doctor').first()
+        who = doctor.get_full_name() if doctor else f"doctor #{args.get('doctor_id')}"
+        return f"Book an appointment with {who} on {args.get('date')} at {args.get('start_time')}"
+    if name == 'cancel_appointment':
+        return f"Cancel appointment #{args.get('appointment_id')}"
+    if name == 'reschedule_appointment':
+        return (f"Reschedule appointment #{args.get('appointment_id')} "
+                f"to {args.get('date')} at {args.get('start_time')}")
+    if name == 'add_medical_note':
+        return f"Save a medical note for patient #{args.get('patient_id')}"
+    return name
+
+
+def stash_pending_action(name, args):
+    token = str(uuid.uuid4())
+    summary = describe_action(name, args)
+    session['chatbot_pending'] = {
+        'token': token, 'name': name, 'args': args, 'summary': summary,
+        'user_id': current_user.id,
+        'expires_at': (datetime.utcnow() + timedelta(
+            seconds=params()['chat_confirmation_ttl_seconds'])).isoformat(),
+    }
+    return {'ok': False, 'code': 'CONFIRMATION_REQUIRED', 'summary': summary,
+            'message': ('This action changes clinic data and needs the '
+                        'user to confirm it first. Tell the user exactly '
+                        'what will happen and ask them to press Confirm.')}
+
+
 def generate_ai_response(message, session_id):
     if not current_user.is_authenticated:
-        return 'Please sign in first so I can help you with your clinic account.'
+        return 'Please sign in first so I can help you with your clinic account.', None
     if role_name() not in ('patient', 'doctor'):
-        return 'This AI assistant is available for patient and doctor accounts.'
+        return 'This AI assistant is available for patient and doctor accounts.', None
     if role_name() == 'patient' and not patient_context():
-        return 'Your account is not linked to a patient profile yet. Please contact reception so they can link your account.'
+        return 'Your account is not linked to a patient profile yet. Please contact reception so they can link your account.', None
 
-    history = ChatbotConversation.query.filter_by(session_id=session_id).order_by(ChatbotConversation.created_at.desc()).limit(12).all()
+    history = ChatbotConversation.query.filter_by(session_id=session_id).order_by(ChatbotConversation.created_at.desc()).limit(params()['chat_history_limit']).all()
     messages = [{'role': 'system', 'content': system_prompt()}]
     for item in reversed(history):
         messages.append({'role': 'user', 'content': item.message})
@@ -522,7 +585,7 @@ def generate_ai_response(message, session_id):
 
     # Allow several tool calls in one turn, but keep a hard limit.
     result = None
-    for _ in range(4):
+    for _ in range(params()['chat_max_tool_steps']):
         result = qwen_chat(messages, tools=tools)
         msg = result['choices'][0]['message']
         tool_calls = msg.get('tool_calls') or []
@@ -537,7 +600,11 @@ def generate_ai_response(message, session_id):
             except json.JSONDecodeError:
                 args = {}
             try:
-                tool_result = execute_tool(name, args)
+                if name in MUTATING_TOOLS:
+                    # Never mutate on the model's word alone.
+                    tool_result = stash_pending_action(name, args)
+                else:
+                    tool_result = execute_tool(name, args)
             except Exception as exc:
                 db.session.rollback()
                 current_app.logger.exception('Chat tool failed: %s', name)
@@ -553,7 +620,8 @@ def generate_ai_response(message, session_id):
         message=message, response=content, intent='ai_tool_chat'
     )
     db.session.add(conversation); db.session.commit()
-    return content
+    pending = session.get('chatbot_pending')
+    return content, (pending if pending and pending.get('user_id') == current_user.id else None)
 
 
 @chatbot_bp.route('/')
@@ -572,11 +640,50 @@ def api_chat():
     if not message: return jsonify({'error': 'Message is required'}), 400
     session_id = get_or_create_session()
     try:
-        response = generate_ai_response(message, session_id)
-        return jsonify({'response': response, 'role': role_name(), 'model': current_app.config.get('QWEN_MODEL'), 'timestamp': datetime.utcnow().isoformat()})
+        response, pending = generate_ai_response(message, session_id)
+        payload = {'response': response, 'role': role_name(),
+                   'model': ('demo-simulation' if os.environ.get('CLINIQUE_CHAT_DEMO') == '1'
+                             else current_app.config.get('QWEN_MODEL')),
+                   'timestamp': datetime.utcnow().isoformat()}
+        if pending:
+            payload['pending_confirmation'] = {
+                'token': pending['token'], 'summary': pending['summary'],
+                'expires_at': pending['expires_at']}
+        return jsonify(payload)
     except Exception as exc:
         current_app.logger.exception('AI chatbot error')
         return jsonify({'error': 'The AI service is temporarily unavailable. Check the AI configuration.', 'detail': str(exc) if current_app.debug else None}), 503
+
+
+@chatbot_bp.route('/api/confirm', methods=['POST'])
+@login_required
+def api_confirm_action():
+    """Execute a previously proposed mutating action after user confirms."""
+    data = request.get_json(silent=True) or {}
+    pending = session.get('chatbot_pending')
+    if not pending or data.get('token') != pending.get('token'):
+        return jsonify({'error': 'No matching pending action.'}), 400
+    if pending.get('user_id') != current_user.id:
+        session.pop('chatbot_pending', None)
+        return jsonify({'error': 'Pending action belongs to another user.'}), 403
+    if datetime.fromisoformat(pending['expires_at']) < datetime.utcnow():
+        session.pop('chatbot_pending', None)
+        return jsonify({'error': 'Confirmation expired. Ask the assistant again.'}), 410
+    session.pop('chatbot_pending', None)
+    try:
+        result = execute_tool(pending['name'], pending['args'])
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.exception('Confirmed chat tool failed: %s', pending['name'])
+        return jsonify({'error': str(exc)}), 400
+    return jsonify({'confirmed': True, 'summary': pending['summary'], 'result': result})
+
+
+@chatbot_bp.route('/api/confirm/cancel', methods=['POST'])
+@login_required
+def api_cancel_pending_action():
+    session.pop('chatbot_pending', None)
+    return jsonify({'cancelled': True})
 
 
 @chatbot_bp.route('/api/history')

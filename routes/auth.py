@@ -98,9 +98,11 @@ def register():
             first_name=form.first_name.data,
             last_name=form.last_name.data,
             phone=form.phone.data,
-            role=form.role.data,
-            specialization=form.specialization.data if form.role.data == 'doctor' else None,
-            license_number=form.license_number.data if form.role.data == 'doctor' else None
+            # Defense in depth: public registration always creates a
+            # patient account, whatever the submitted form claims.
+            role='patient',
+            specialization=None,
+            license_number=None
         )
         user.set_password(form.password.data)
         
@@ -109,7 +111,7 @@ def register():
 
         # Patient accounts also create their patient profile so the AI can
         # safely link the account to the clinic record by email.
-        if form.role.data == 'patient':
+        if True:  # every public registration is a patient
             if not form.date_of_birth.data or not form.gender.data:
                 db.session.rollback()
                 flash('Patients must provide date of birth and gender.', 'error')
