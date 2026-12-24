@@ -89,6 +89,10 @@ def create_app(config_name=None):
     from config import config
     app.config.from_object(config.get(config_name, config['default']))
 
+    # Clinic/chatbot parameters from params.json (validated, no secrets).
+    from project_config import load_params
+    app.config['CLINIQUE_PARAMS'] = load_params()
+
     # Fail fast in production without a real secret key: the previous
     # fallback chain ended in a hardcoded development default, which
     # would let anyone forge sessions with a public, known key.

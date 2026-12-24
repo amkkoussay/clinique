@@ -60,11 +60,12 @@ class RegistrationForm(FlaskForm):
         DataRequired(),
         EqualTo('password', message='Passwords must match')
     ])
+    # Public self-registration is patient-only. Staff roles (doctor,
+    # receptionist, accountant, admin) are created by an administrator
+    # or the seed script — never self-assigned, or anyone could register
+    # as a doctor and reach patient data.
     role = SelectField('Role', choices=[
         ('patient', 'Patient'),
-        ('doctor', 'Doctor'),
-        ('receptionist', 'Receptionist'),
-        ('accountant', 'Accountant')
     ], validators=[DataRequired()])
     date_of_birth = DateField('Date of Birth', validators=[Optional()], format='%Y-%m-%d')
     gender = SelectField('Gender', choices=[('', 'Select gender'), ('male', 'Male'), ('female', 'Female'), ('other', 'Other')], validators=[Optional()])

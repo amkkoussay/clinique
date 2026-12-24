@@ -262,3 +262,23 @@ The `.gitignore` file already ignores these common private files. The local demo
 ## License and safety
 
 Keep patient data, passwords, and keys private. Use fake data for tests. Do not use this app as an automatic diagnosis system.
+
+
+## Development, tests, and configuration
+
+- Install pinned dependencies: `pip install -r requirements.lock`
+  (plus `pytest==7.4.3 pytest-flask==1.3.0` for tests).
+- Run tests: `python -m pytest -q`. CI (`.github/workflows/ci.yml`)
+  runs the suite and `eval/run_eval.py` on Python 3.12 and 3.13.
+- Clinic/chat parameters (slot length, clinic hours, chat tool-step
+  limit, confirmation expiry) live in `params.json`, validated at
+  startup by `project_config.py`. Secrets stay in environment
+  variables only (`.env.example`).
+- Public registration creates patient accounts only; staff roles are
+  created by an administrator or the seed script.
+- Chat actions that change data (booking, cancelling, rescheduling,
+  saving a medical note) execute only after the user confirms the
+  exact action. Without an AI key, `CLINIQUE_CHAT_DEMO=1` enables a
+  clearly labeled demo simulation — no model is called.
+- Honest limits: demo/local project, no HIPAA/GDPR compliance claim,
+  no real patient data in seed/demo data. See `docs/evaluation.md`.
