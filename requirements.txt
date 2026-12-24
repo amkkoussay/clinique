@@ -28,7 +28,7 @@ reportlab==4.0.4
 
 # QR Code Generation
 qrcode==7.4.2
-Pillow==10.0.0
+Pillow==11.3.0
 
 # Utilities
 python-dotenv==1.0.0
