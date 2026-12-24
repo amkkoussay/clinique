@@ -78,22 +78,41 @@ class TestRegister:
 
     def test_register_creates_new_user(self, client, db):
         response = client.post('/auth/register', data={
-            'email': 'newdoc@test.com',
+            'email': 'newpatient@test.com',
             'first_name': 'New',
-            'last_name': 'Doctor',
+            'last_name': 'Patient',
             'phone': '555-1234',
-            'role': 'doctor',
-            'specialization': 'Cardiology',
-            'license_number': 'MD5000',
+            'role': 'patient',
+            'date_of_birth': '1990-01-01',
+            'gender': 'female',
             'password': 'StrongPass123',
             'password2': 'StrongPass123',
         }, follow_redirects=True)
 
         assert response.status_code == 200
-        user = User.query.filter_by(email='newdoc@test.com').first()
+        user = User.query.filter_by(email='newpatient@test.com').first()
         assert user is not None
-        assert user.role == 'doctor'
+        assert user.role == 'patient'
         assert user.check_password('StrongPass123')
+
+    def test_register_cannot_self_assign_staff_role(self, client, db):
+        """Public registration must never create a doctor/staff account."""
+        for role in ('doctor', 'receptionist', 'accountant', 'admin'):
+            client.post('/auth/register', data={
+                'email': f'escalate-{role}@test.com',
+                'first_name': 'Eve',
+                'last_name': 'Escalate',
+                'phone': '555-9999',
+                'role': role,
+                'specialization': 'Cardiology',
+                'license_number': 'MD5000',
+                'date_of_birth': '1990-01-01',
+                'gender': 'female',
+                'password': 'StrongPass123',
+                'password2': 'StrongPass123',
+            }, follow_redirects=True)
+            user = User.query.filter_by(email=f'escalate-{role}@test.com').first()
+            assert user is None or user.role == 'patient', role
 
     def test_register_duplicate_email_rejected(self, client, admin_user):
         response = client.post('/auth/register', data={
@@ -101,24 +120,26 @@ class TestRegister:
             'first_name': 'Dup',
             'last_name': 'User',
             'phone': '555-0000',
-            'role': 'receptionist',
+            'role': 'patient',
             'password': 'StrongPass123',
             'password2': 'StrongPass123',
         }, follow_redirects=True)
 
         assert b'already registered' in response.data
 
-    def test_register_accountant_role_supported(self, client, db):
+    def test_register_accountant_role_not_self_assignable(self, client, db):
+        """Staff roles are admin/seed-created, never self-registered."""
         client.post('/auth/register', data={
             'email': 'acct@test.com',
             'first_name': 'Money',
             'last_name': 'Person',
             'phone': '555-4321',
             'role': 'accountant',
+            'date_of_birth': '1990-01-01',
+            'gender': 'female',
             'password': 'StrongPass123',
             'password2': 'StrongPass123',
         }, follow_redirects=True)
 
         user = User.query.filter_by(email='acct@test.com').first()
-        assert user is not None
-        assert user.is_accountant() is True
+        assert user is None or user.role == 'patient'
