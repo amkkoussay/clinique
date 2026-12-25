@@ -13,6 +13,12 @@ from models import db, Appointment, Patient, User, AuditLog, Notification
 from forms import AppointmentForm
 from decorators import role_required
 from routes.chatbot import notify_n8n
+from ml.inference import predict as predict_no_show
+from ml.inference import raw_features_from_appointment
+
+# Roles allowed to see the synthetic no-show demo score. Patients and
+# accountants never see it; doctors only for their own appointments.
+NO_SHOW_STAFF_ROLES = ('admin', 'doctor', 'receptionist')
 
 appointments_bp = Blueprint('appointments', __name__)
 
@@ -222,6 +228,27 @@ def create_recurring_appointments(base_appointment, pattern):
         flash(f'{appointments_created} recurring appointments created.', 'info')
 
 
+def no_show_risk_for(appointment):
+    """Score an appointment with the local synthetic-data demo model.
+
+    Prior history counts only this patient's earlier appointments, so
+    the score never peeks at the appointment's own outcome. The result
+    is labelled synthetic/demo by ml.inference.predict itself.
+    """
+    history = Appointment.query.filter(
+        Appointment.patient_id == appointment.patient_id,
+        Appointment.id != appointment.id,
+        Appointment.appointment_date < appointment.appointment_date,
+    )
+    prior_no_shows = history.filter(
+        Appointment.status == 'no_show').count()
+    prior_completed = history.filter(
+        Appointment.status == 'completed').count()
+    raw = raw_features_from_appointment(
+        appointment, prior_no_shows, prior_completed)
+    return predict_no_show(raw)
+
+
 @appointments_bp.route('/<int:appointment_id>')
 @login_required
 def view(appointment_id):
@@ -229,9 +256,32 @@ def view(appointment_id):
     appointment = Appointment.query.get_or_404(appointment_id)
     if current_user.is_doctor() and appointment.doctor_id != current_user.id:
         abort(403)
-    return render_template('appointments/view.html', 
-                         appointment=appointment, 
+    # Staff-only demo risk flag; other roles never receive the score.
+    no_show_risk = (no_show_risk_for(appointment)
+                    if current_user.role in NO_SHOW_STAFF_ROLES else None)
+    return render_template('appointments/view.html',
+                         appointment=appointment,
+                         no_show_risk=no_show_risk,
                          title='Appointment Details')
+
+
+@appointments_bp.route('/<int:appointment_id>/no-show-risk')
+@login_required
+def no_show_risk(appointment_id):
+    """Staff-only JSON: synthetic-data demo no-show risk for one visit.
+
+    Read-only and advisory for reminder ordering only. The payload
+    carries the synthetic-data label and disclaimer from the model
+    layer; it is not a clinical judgement and changes nothing.
+    """
+    if current_user.role not in NO_SHOW_STAFF_ROLES:
+        return jsonify({'error': 'staff only'}), 403
+    appointment = Appointment.query.get_or_404(appointment_id)
+    if current_user.is_doctor() and appointment.doctor_id != current_user.id:
+        return jsonify({'error': 'not your appointment'}), 403
+    result = no_show_risk_for(appointment)
+    result['appointment_id'] = appointment.id
+    return jsonify(result)
 
 
 @appointments_bp.route('/<int:appointment_id>/edit', methods=['GET', 'POST'])
