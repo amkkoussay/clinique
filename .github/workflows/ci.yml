@@ -24,3 +24,5 @@ jobs:
         run: python -m pytest -q
       - name: Run local chatbot safety evaluation
         run: python eval/run_eval.py
+      - name: Verify synthetic no-show model artefact reproduces
+        run: python -m ml.train_no_show --check
