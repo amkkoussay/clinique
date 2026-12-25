@@ -27,3 +27,14 @@
   claim (no HIPAA/GDPR certification is claimed anywhere in this repo).
 - Measuring real model quality would need a labeled case set run
   against the configured provider with human review.
+
+## Local ML model evaluation (separate from the chatbot)
+
+The appointment no-show model in `ml/` is evaluated differently: it is
+a local model trained in this repo, so its quality *can* be measured —
+on synthetic data only. `python -m ml.train_no_show --check` retrains
+from the fixed seed and verifies the committed artefact (weights,
+checksum, held-out metrics vs prevalence and rule baselines) matches
+exactly; CI runs this check alongside `eval/run_eval.py`. The metrics
+describe the synthetic generator, not real patients. Full detail:
+`docs/model-card-no-show.md`.
