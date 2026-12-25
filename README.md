@@ -230,6 +230,7 @@ Use these accounts for local tests only.
 ```text
 clinique/
 ├── routes/                 Page and data actions
+├── ml/                     Local synthetic-data demo model + artefact
 ├── templates/              Web page files
 ├── static/                 Style and browser files
 ├── n8n/                    Email job files
@@ -264,12 +265,43 @@ The `.gitignore` file already ignores these common private files. The local demo
 Keep patient data, passwords, and keys private. Use fake data for tests. Do not use this app as an automatic diagnosis system.
 
 
+## Local ML model: appointment no-show risk (synthetic-data demo)
+
+Besides the chat helpers (which call an external model when configured,
+or a labelled demo simulation without a key), the repo contains a
+small model trained **in this codebase**: a logistic regression written
+from scratch in pure Python (`ml/no_show.py` — standardised features,
+gradient descent, L2; no ML library). It estimates no-show probability
+from lead time, prior no-shows/completed visits, reminder status,
+start hour, weekday, age, recurring flag, and appointment type.
+
+It is trained on **synthetic data only** (n=3000 generated rows, seed
+20261225, invented coefficients documented in the code; no real
+patient data) and served as a staff-only, read-only flag on the
+appointment page and `GET /appointments/<id>/no-show-risk`, always
+labelled as a synthetic-data demo — not clinically valid, not medical
+advice. Held-out synthetic test split (n=750), reproduced by
+`python -m ml.train_no_show --check` in CI:
+
+| Predictor | AUC | Log loss | Brier |
+| --- | ---: | ---: | ---: |
+| This model | 0.7506 | 0.5102 | 0.1674 |
+| Rule baseline | 0.6699 | 0.5706 | 0.1916 |
+| Prevalence baseline | 0.5000 | 0.6004 | 0.2051 |
+
+Full method, threshold analysis, calibration, and limits:
+`docs/model-card-no-show.md`. Artefact with SHA-256 checksum:
+`ml/artifacts/no_show_model.json`.
+
 ## Development, tests, and configuration
 
 - Install pinned dependencies: `pip install -r requirements.lock`
   (plus `pytest==7.4.3 pytest-flask==1.3.0` for tests).
 - Run tests: `python -m pytest -q`. CI (`.github/workflows/ci.yml`)
-  runs the suite and `eval/run_eval.py` on Python 3.12 and 3.13.
+  runs the suite, `eval/run_eval.py` (chatbot safety contracts), and
+  `python -m ml.train_no_show --check` (retrains the synthetic no-show
+  model and verifies the committed artefact/metrics) on Python 3.12
+  and 3.13.
 - Clinic/chat parameters (slot length, clinic hours, chat tool-step
   limit, confirmation expiry) live in `params.json`, validated at
   startup by `project_config.py`. Secrets stay in environment
