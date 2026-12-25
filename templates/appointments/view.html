@@ -57,6 +57,22 @@
             {% endif %}
         </div>
 
+        {% if no_show_risk %}
+        <div class="info-item full-width" style="margin-top: 1.5rem;">
+            <span class="info-label">No-show risk (synthetic-data demo model)</span>
+            <span class="info-value">
+                {{ (no_show_risk.probability * 100)|round(1) }}% &middot;
+                band: {{ no_show_risk.band }} &middot;
+                top factors:
+                {% for c in no_show_risk.top_contributions[:3] %}
+                {{ c.feature|replace('_', ' ') }}
+                ({{ '+' if c.log_odds_contribution > 0 }}{{ c.log_odds_contribution }}){% if not loop.last %}, {% endif %}
+                {% endfor %}
+            </span>
+            <span class="info-value">{{ no_show_risk.disclaimer }}</span>
+        </div>
+        {% endif %}
+
         <div class="form-actions" style="margin-top: 2rem;">
             {% if appointment.status not in ['completed', 'cancelled'] %}
             <form method="POST" action="{{ url_for('appointments.update_status', appointment_id=appointment.id, status='confirmed') }}" style="display:inline;">
