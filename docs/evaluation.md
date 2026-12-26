@@ -28,6 +28,19 @@
 - Measuring real model quality would need a labeled case set run
   against the configured provider with human review.
 
+## Chat quality cases (hand-labelled, small, not a benchmark)
+
+`eval/chat_quality.py` + `eval/chat_quality_cases.json` are a first
+step toward that: 12 hand-written prompts (emergency redirection,
+no-diagnosis, own-data-only, booking confirmation, not inventing
+availability, language match, …) with expected-behaviour labels and
+crude keyword checks. Keyword checks miss paraphrases and cannot
+judge medical correctness; transcripts need human review. Without a
+configured provider key the runner prints NOT RUN and scores nothing;
+in demo mode it reports the labelled simulation as not a quality
+measurement. It is a regression smoke signal for prompt/tool
+behaviour, never a benchmark score.
+
 ## Local ML model evaluation (separate from the chatbot)
 
 The appointment no-show model in `ml/` is evaluated differently: it is
@@ -37,4 +50,10 @@ from the fixed seed and verifies the committed artefact (weights,
 checksum, held-out metrics vs prevalence and rule baselines) matches
 exactly; CI runs this check alongside `eval/run_eval.py`. The metrics
 describe the synthetic generator, not real patients. Full detail:
-`docs/model-card-no-show.md`.
+`docs/model-card-no-show.md`. Two further synthetic reports run in CI:
+`python -m ml.reminder_policy` (limited-budget reminder allocation
+vs random/nearest/oracle policies, with sensitivity to the assumed
+reminder effect) and `python -m ml.subgroup_calibration` (per-group
+calibration gaps on the held-out synthetic split). Both are labelled
+synthetic; neither estimates a real reminder effect or real patient
+group behaviour.

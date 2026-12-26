@@ -65,6 +65,72 @@ low < 0.15, moderate 0.15–0.35, high ≥ 0.35. The UI also shows the
 top per-feature log-odds contributions, which are an exact
 decomposition of the model's score (weight × standardised value).
 
+## Reminder-policy simulation (synthetic, assumed effect)
+
+A ranking only matters if it changes a decision. `ml/reminder_policy.py`
+simulates allocating a limited reminder budget on a fresh synthetic
+cohort (n=6000, seed 20261226 — the model never saw these rows; every
+appointment starts un-reminded). Expected no-shows are computed
+analytically from the generator's probabilities, so there is no
+sampling noise. The reminder effect is an **assumption**, not a
+measurement: the generator bakes in a -0.75 log-odds shift, and the
+sensitivity table scales it.
+
+Budget 25% (1500 reminders), assumed effect = generator shift:
+
+| Policy | Expected no-shows | Per 1000 | Averted vs none | Sent per averted |
+| --- | ---: | ---: | ---: | ---: |
+| None | 2081.49 | 346.91 | 0.00 | — |
+| Random (exact expectation) | 1887.50 | 314.58 | 193.99 | 7.73 |
+| Nearest appointment first | 1911.55 | 318.59 | 169.94 | 8.83 |
+| Risk-ranked (model probability) | 1825.88 | 304.31 | 255.61 | 5.87 |
+| Benefit-ranked (model risk reduction) | 1819.49 | 303.25 | 262.00 | 5.73 |
+| Oracle (true benefit; unreachable bound) | 1815.21 | 302.54 | 266.28 | 5.63 |
+| All (6000 reminders, reference) | 1305.53 | 217.59 | 775.96 | 7.73 |
+
+Reading, honestly: benefit ranking captures 262.00/266.28 = 98.4% of
+the oracle's averted no-shows at this budget (risk ranking 96.0%),
+because under a constant log-odds shift the benefit of reminding is
+largest at intermediate-high risk, not at the very top. Nearest-first
+is *worse than random* — short lead time means low baseline risk, so
+the budget is spent where reminders change least. Sensitivity at the
+same budget: with the assumed effect scaled 0x every policy ties at
+2081.49 expected no-shows (a reminder that does nothing cannot be
+allocated well or badly); at 0.5x benefit-ranked averts 134.35 vs
+103.67 random; at 1.5x, 376.36 vs 269.86. The ordering is stable
+across the assumed-effect range; the size of the win is entirely
+driven by the assumed effect, which no synthetic run can validate.
+Reproduce with `python -m ml.reminder_policy` (CI runs it).
+
+## Subgroup calibration (synthetic held-out split)
+
+Overall ECE can hide systematic over/under-prediction inside a group.
+`ml/subgroup_calibration.py` breaks the same held-out split (n=750)
+down by age band, appointment type, and reminder status. Gap =
+mean predicted − observed rate.
+
+| Group | n | Observed | Mean predicted | Gap | Brier | AUC |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| All | 750 | 0.2880 | 0.2808 | -0.0072 | 0.1674 | 0.7506 |
+| Age <18 | 62 | 0.2903 | 0.2926 | +0.0023 | 0.1630 | 0.7601 |
+| Age 18-39 | 257 | 0.2607 | 0.2553 | -0.0054 | 0.1595 | 0.7340 |
+| Age 40-64 | 354 | 0.2966 | 0.2776 | -0.0190 | 0.1692 | 0.7624 |
+| Age 65+ | 77 | 0.3377 | 0.3709 | +0.0332 | 0.1894 | 0.7285 |
+| Consultation | 319 | 0.3166 | 0.2935 | -0.0232 | 0.1753 | 0.7536 |
+| Follow-up | 244 | 0.2131 | 0.2423 | +0.0291 | 0.1386 | 0.7313 |
+| Routine checkup | 148 | 0.3514 | 0.3277 | -0.0236 | 0.1939 | 0.7300 |
+| Emergency (low n) | 39 | 0.2821 | 0.2396 | -0.0424 | 0.1832 | 0.7792 |
+| Reminder sent | 465 | 0.2409 | 0.2241 | -0.0167 | 0.1530 | 0.7410 |
+| No reminder | 285 | 0.3649 | 0.3731 | +0.0082 | 0.1910 | 0.7418 |
+
+Gaps are within ±0.043 everywhere; the largest are the smallest
+groups (emergency n=39, flagged low-n and not interpreted; age 65+
+n=77), where sampling noise alone is of that order. These gaps
+describe how the fitted model approximates the invented generator
+inside each slice. They are not evidence about any real patient
+group, and no fairness or clinical claim follows. Reproduce with
+`python -m ml.subgroup_calibration` (CI runs it).
+
 ## Artefact integrity
 
 `ml/artifacts/no_show_model.json` carries weights, standardisation
