@@ -4,10 +4,14 @@ Clinic Management Platform - Authentication Routes
 Routes for user authentication, registration, and password management.
 """
 
-from flask import Blueprint, render_template, redirect, url_for, flash, request, session
+from flask import Blueprint, current_app, render_template, redirect, url_for, flash, request, session
 from flask_login import login_user, logout_user, current_user, login_required
 from urllib.parse import urlparse
 from datetime import datetime
+import hashlib
+import hmac
+
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from models import db, User, AuditLog, Patient
 from forms import (
@@ -135,29 +139,157 @@ def register():
     return render_template('auth/register.html', form=form, title='Sign Up')
 
 
+# ---------------------------------------------------------------------------
+# Password reset by email
+#
+# Token design (no token table, no migration):
+# - itsdangerous timed serializer signed with SECRET_KEY, dedicated salt,
+#   expiry from PASSWORD_RESET_TOKEN_MAX_AGE (default 1 hour).
+# - The payload carries the user id plus a fingerprint of the current
+#   password hash. A successful reset (or any password change) changes
+#   the hash, so every outstanding token for that user stops verifying:
+#   tokens are single-use by construction.
+# - The request route answers identically whether or not the email
+#   belongs to an account (no user enumeration), and only sends mail
+#   when mail is actually configured; otherwise the page says reset by
+#   email is unavailable instead of pretending instructions were sent.
+# ---------------------------------------------------------------------------
+
+_RESET_SALT = 'clinique-password-reset'
+
+
+def _reset_serializer():
+    return URLSafeTimedSerializer(current_app.config['SECRET_KEY'],
+                                  salt=_RESET_SALT)
+
+
+def _password_fingerprint(user):
+    return hashlib.sha256(user.password_hash.encode('utf-8')).hexdigest()[:32]
+
+
+def make_password_reset_token(user):
+    return _reset_serializer().dumps({
+        'uid': user.id,
+        'fp': _password_fingerprint(user),
+    })
+
+
+def verify_password_reset_token(token):
+    """Return the User for a valid token, else None.
+
+    Expired, tampered, already-used (password changed since issue),
+    unknown-user, and deactivated-account tokens all return None; the
+    caller shows one generic message for every failure.
+    """
+    max_age = current_app.config.get('PASSWORD_RESET_TOKEN_MAX_AGE', 3600)
+    try:
+        payload = _reset_serializer().loads(token, max_age=max_age)
+    except (BadSignature, SignatureExpired):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    user = User.query.get(payload.get('uid'))
+    if user is None or not user.is_active:
+        return None
+    if not hmac.compare_digest(str(payload.get('fp', '')),
+                               _password_fingerprint(user)):
+        return None
+    return user
+
+
+def password_reset_email_configured():
+    """True only when outgoing mail is really configured.
+
+    MAIL_SERVER has a default, so it proves nothing; a username (the
+    SMTP login, also the fallback sender) is the signal that an
+    operator set mail up. Without it we must not claim email was sent.
+    """
+    return bool(current_app.config.get('MAIL_USERNAME'))
+
+
+def send_password_reset_email(user):
+    from app import mail
+    from flask_mail import Message
+
+    token = make_password_reset_token(user)
+    reset_url = url_for('auth.reset_password', token=token, _external=True)
+    max_age = current_app.config.get('PASSWORD_RESET_TOKEN_MAX_AGE', 3600)
+    sender = (current_app.config.get('MAIL_DEFAULT_SENDER')
+              or current_app.config.get('MAIL_USERNAME'))
+    message = Message(
+        subject=f"Reset your {current_app.config.get('CLINIC_NAME', 'Clinique')} password",
+        sender=sender,
+        recipients=[user.email],
+        body=(
+            f"Hello {user.first_name},\n\n"
+            "A password reset was requested for your account. "
+            f"Open this link within {max(1, max_age // 60)} minutes "
+            "to set a new password:\n\n"
+            f"{reset_url}\n\n"
+            "The link works once. If you did not request this, ignore "
+            "this email; your password stays unchanged.\n"
+        ),
+    )
+    mail.send(message)
+
+
 @auth_bp.route('/reset-password-request', methods=['GET', 'POST'])
 def reset_password_request():
-    """Password reset request route.
+    """Request a password-reset email.
 
-    Email-based password reset is NOT implemented in this build: no mail
-    is sent and no reset token exists. The page says so plainly instead
-    of pretending instructions were emailed. An administrator resets
-    passwords manually.
+    The response is identical for known and unknown emails, so the
+    form cannot be used to enumerate accounts. When mail is not
+    configured the page says so plainly and no token is issued.
     """
     if current_user.is_authenticated:
         return redirect(url_for('dashboard.index'))
 
-    return render_template('auth/reset_password_request.html', title='Reset Password')
+    form = ResetPasswordRequestForm()
+    mail_configured = password_reset_email_configured()
+
+    if mail_configured and form.validate_on_submit():
+        user = User.query.filter_by(
+            email=form.email.data.strip().lower()).first()
+        if user is not None and user.is_active:
+            send_password_reset_email(user)
+            log_action('password_reset_requested', 'User', user.id,
+                       'Password reset email sent')
+        flash('If an account exists for that email, password reset '
+              'instructions have been sent.', 'info')
+        return redirect(url_for('auth.login'))
+
+    return render_template('auth/reset_password_request.html',
+                           title='Reset Password', form=form,
+                           mail_configured=mail_configured)
 
 
 @auth_bp.route('/reset-password/<token>', methods=['GET', 'POST'])
 def reset_password(token):
-    """Legacy reset link target.
+    """Set a new password from an emailed reset link.
 
-    This build issues no reset tokens, so every reset link lands on the
-    notice page instead of a form that cannot verify anything.
+    Any invalid token (expired, tampered, already used) gets the same
+    generic message. A successful reset does not log the user in.
     """
-    return redirect(url_for('auth.reset_password_request'))
+    if current_user.is_authenticated:
+        return redirect(url_for('dashboard.index'))
+
+    user = verify_password_reset_token(token)
+    if user is None:
+        flash('That password reset link is invalid or has expired. '
+              'Request a new one.', 'error')
+        return redirect(url_for('auth.reset_password_request'))
+
+    form = ResetPasswordForm()
+    if form.validate_on_submit():
+        user.set_password(form.password.data)
+        db.session.commit()
+        log_action('password_reset_completed', 'User', user.id,
+                   'Password reset via emailed link')
+        flash('Your password has been reset. Please sign in.', 'success')
+        return redirect(url_for('auth.login'))
+
+    return render_template('auth/reset_password.html', form=form,
+                           title='Reset Password')
 
 
 @auth_bp.route('/profile')
