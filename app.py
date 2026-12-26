@@ -32,6 +32,7 @@ from datetime import datetime
 from flask import Flask, request, session, g
 from flask_login import LoginManager, current_user
 from flask_wtf.csrf import CSRFProtect
+from flask_mail import Mail
 
 # Load local environment variables before configuration is read.
 load_dotenv(os.path.join(os.path.dirname(__file__), '.env'))
@@ -49,6 +50,7 @@ logger = logging.getLogger(__name__)
 # Initialize Flask extensions
 login_manager = LoginManager()
 csrf = CSRFProtect()
+mail = Mail()
 
 
 
@@ -109,6 +111,7 @@ def create_app(config_name=None):
     db.init_app(app)
     login_manager.init_app(app)
     csrf.init_app(app)
+    mail.init_app(app)
     
     # Configure login manager
     login_manager.login_view = 'auth.login'

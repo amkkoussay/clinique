@@ -53,6 +53,11 @@ class Config:
     MAIL_USERNAME = os.environ.get('MAIL_USERNAME')
     MAIL_PASSWORD = os.environ.get('MAIL_PASSWORD')
     MAIL_DEFAULT_SENDER = os.environ.get('MAIL_DEFAULT_SENDER')
+    # Password-reset tokens expire after this many seconds (default 1h).
+    # Reset by email is only offered when MAIL_USERNAME is configured;
+    # otherwise the reset page says so plainly (see routes/auth.py).
+    PASSWORD_RESET_TOKEN_MAX_AGE = int(
+        os.environ.get('PASSWORD_RESET_TOKEN_MAX_AGE') or 3600)
     
     # AI configuration. Qwen remains supported, while OpenAI is used as the
     # managed fallback for this deployment when no Qwen key is present.
@@ -124,6 +129,8 @@ class TestingConfig(Config):
     TESTING = True
     SQLALCHEMY_DATABASE_URI = 'sqlite:///:memory:'
     WTF_CSRF_ENABLED = False
+    # Never send real mail from tests; Flask-Mail records instead.
+    MAIL_SUPPRESS_SEND = True
 
 
 # Configuration dictionary

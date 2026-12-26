@@ -257,7 +257,16 @@ The `.gitignore` file already ignores these common private files. The local demo
 
 ## Known limitations
 
-- **Password reset by email is not implemented.** No reset email is sent and no reset token exists. The "Forgot password" page says this plainly; a clinic administrator resets passwords manually.
+- **Password reset by email needs outgoing mail configured**
+  (`MAIL_USERNAME` / `MAIL_PASSWORD`, optional `MAIL_DEFAULT_SENDER`).
+  With mail configured, the "Forgot password" page emails a signed,
+  expiring (default 1 hour, `PASSWORD_RESET_TOKEN_MAX_AGE`), single-use
+  reset link; the response is identical for known and unknown emails,
+  so accounts cannot be enumerated. Without mail configured, the page
+  says reset by email is unavailable instead of pretending a link was
+  sent, and an administrator resets passwords manually. There is no
+  rate limiting on reset requests (same as login), and resetting a
+  password does not revoke other already-logged-in sessions.
 - Run the app with `python run.py` (or `python app.py`). The Flask debugger stays off unless you set `FLASK_DEBUG=1` on purpose.
 
 ## License and safety
@@ -293,15 +302,36 @@ Full method, threshold analysis, calibration, and limits:
 `docs/model-card-no-show.md`. Artefact with SHA-256 checksum:
 `ml/artifacts/no_show_model.json`.
 
+Two measured follow-ups connect the ranking to a decision, still on
+synthetic data only:
+
+- **Reminder-policy simulation** (`python -m ml.reminder_policy`):
+  on a fresh synthetic cohort (n=6000, different seed), allocating a
+  limited reminder budget by model-implied benefit averts an expected
+  262.00 no-shows at a 25% budget under the generator's assumed
+  reminder effect, vs 193.99 for random allocation, 169.94 for
+  nearest-appointment-first, and 266.28 for an unreachable oracle.
+  The effect is an assumption, scaled 0x–1.5x in a sensitivity table;
+  at 0x every policy ties, as it must.
+- **Subgroup calibration** (`python -m ml.subgroup_calibration`):
+  per-group calibration gaps on the held-out synthetic split (age
+  band, appointment type, reminder sent), e.g. +0.0332 mean-predicted
+  minus observed for age 65+ (n=77) and -0.0232 for consultations
+  (n=319). These describe the fit to the invented generator, not any
+  real patient group.
+
 ## Development, tests, and configuration
 
 - Install pinned dependencies: `pip install -r requirements.lock`
   (plus `pytest==7.4.3 pytest-flask==1.3.0` for tests).
 - Run tests: `python -m pytest -q`. CI (`.github/workflows/ci.yml`)
-  runs the suite, `eval/run_eval.py` (chatbot safety contracts), and
+  runs the suite, `eval/run_eval.py` (chatbot safety contracts),
   `python -m ml.train_no_show --check` (retrains the synthetic no-show
-  model and verifies the committed artefact/metrics) on Python 3.12
-  and 3.13.
+  model and verifies the committed artefact/metrics), and the
+  synthetic reminder-policy / subgroup-calibration reports on Python
+  3.12 and 3.13. `eval/chat_quality.py` is a separate, manual,
+  hand-labelled case set (12 cases, not a benchmark); it scores
+  nothing without a configured chat provider.
 - Clinic/chat parameters (slot length, clinic hours, chat tool-step
   limit, confirmation expiry) live in `params.json`, validated at
   startup by `project_config.py`. Secrets stay in environment
