@@ -26,3 +26,7 @@ jobs:
         run: python eval/run_eval.py
       - name: Verify synthetic no-show model artefact reproduces
         run: python -m ml.train_no_show --check
+      - name: Run synthetic reminder-policy simulation
+        run: python -m ml.reminder_policy
+      - name: Run synthetic subgroup calibration report
+        run: python -m ml.subgroup_calibration
